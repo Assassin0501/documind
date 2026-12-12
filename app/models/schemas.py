@@ -1,0 +1,145 @@
+"""
+DocuMind — Pydantic Schemas
+============================
+Request/response models for the FastAPI API layer.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Optional
+
+from pydantic import BaseModel, Field
+
+
+# ---------------------------------------------------------------------------
+# Document Schemas
+# ---------------------------------------------------------------------------
+class DocumentUploadResponse(BaseModel):
+    """Response returned after a successful document upload."""
+    id: str
+    filename: str
+    file_type: str
+    file_size: int
+    status: str
+    chunk_count: int = 0
+    page_count: int = 0
+    message: str = "Document uploaded successfully"
+
+
+class DocumentInfo(BaseModel):
+    """Summary information about an uploaded document."""
+    id: str
+    filename: str
+    file_type: str
+    file_size: int
+    chunk_count: int
+    page_count: int
+    status: str
+    error_message: Optional[str] = None
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class DocumentListResponse(BaseModel):
+    """Response containing a list of documents."""
+    documents: list[DocumentInfo]
+    total: int
+
+
+class DocumentDeleteResponse(BaseModel):
+    """Response after deleting a document."""
+    id: str
+    message: str = "Document deleted successfully"
+
+
+# ---------------------------------------------------------------------------
+# Chunk Schemas
+# ---------------------------------------------------------------------------
+class ChunkMetadata(BaseModel):
+    """Metadata for a single text chunk (used in citations)."""
+    chunk_id: str
+    document_id: str
+    document_name: str
+    page_number: Optional[int] = None
+    chunk_index: int
+    text: str
+    score: float = 0.0
+
+
+# ---------------------------------------------------------------------------
+# Chat Schemas
+# ---------------------------------------------------------------------------
+class ChatRequest(BaseModel):
+    """Incoming chat/query request."""
+    query: str = Field(..., min_length=1, max_length=2000, description="User question")
+    conversation_id: Optional[str] = Field(None, description="ID to continue a conversation")
+    top_k: int = Field(5, ge=1, le=20, description="Number of source chunks to use")
+
+
+class CitationSource(BaseModel):
+    """A single citation source referenced in an answer."""
+    index: int                          # [1], [2], etc.
+    document_name: str
+    page_number: Optional[int] = None
+    chunk_text: str
+    relevance_score: float = 0.0
+
+
+class ChatResponse(BaseModel):
+    """Full chat response (non-streaming)."""
+    answer: str
+    conversation_id: str
+    sources: list[CitationSource] = []
+    query: str
+
+
+class ChatStreamEvent(BaseModel):
+    """A single SSE event in a streaming chat response."""
+    event: str                          # "token", "sources", "done", "error"
+    data: str                           # token text, JSON sources, or error message
+
+
+# ---------------------------------------------------------------------------
+# Evaluation Schemas
+# ---------------------------------------------------------------------------
+class EvalQuery(BaseModel):
+    """A single evaluation test case."""
+    query: str
+    expected_answer: Optional[str] = None
+    expected_contexts: Optional[list[str]] = None
+
+
+class EvalResult(BaseModel):
+    """Evaluation results for a single query."""
+    query: str
+    answer: str
+    faithfulness: Optional[float] = None
+    context_precision: Optional[float] = None
+    context_recall: Optional[float] = None
+    answer_relevance: Optional[float] = None
+
+
+class EvalSummary(BaseModel):
+    """Aggregated evaluation results."""
+    total_queries: int
+    avg_faithfulness: Optional[float] = None
+    avg_context_precision: Optional[float] = None
+    avg_context_recall: Optional[float] = None
+    avg_answer_relevance: Optional[float] = None
+    results: list[EvalResult] = []
+
+
+# ---------------------------------------------------------------------------
+# Health / Status
+# ---------------------------------------------------------------------------
+class HealthResponse(BaseModel):
+    """Health check response."""
+    status: str = "healthy"
+    version: str = "0.1.0"
+    gemini_api: str = "unchecked"       # "connected", "error", "missing_key"
+    database: str = "unchecked"         # "connected", "error"
+    documents_count: int = 0
+    chunks_count: int = 0

@@ -1,0 +1,56 @@
+# ============================================================
+# DocuMind — .gitignore
+# ============================================================
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg-info/
+dist/
+build/
+*.egg
+
+# --- Virtual Environment ---
+venv/
+env/
+.venv/
+.env
+
+# --- IDE & Agent Skills ---
+.vscode/
+.idea/
+.agents/
+.agent/
+*.swp
+*.swo
+*~
+
+# --- Data (user uploads, databases, indexes) ---
+data/uploads/*
+data/chroma_db/*
+data/documind.db
+!data/uploads/.gitkeep
+!data/chroma_db/.gitkeep
+
+# --- Evaluation Results ---
+evaluation/results/*
+!evaluation/results/.gitkeep
+
+# --- OS ---
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Docker ---
+*.log
+
+# --- Testing ---
+.pytest_cache/
+.coverage
+htmlcov/
+
+# --- Misc ---
+*.bak
+*.tmp

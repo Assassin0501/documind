@@ -1,0 +1,17 @@
+[
+    {
+        "query": "What is the main topic of this document?",
+        "expected_answer": null,
+        "expected_contexts": null
+    },
+    {
+        "query": "Can you summarize the key findings?",
+        "expected_answer": null,
+        "expected_contexts": null
+    },
+    {
+        "query": "What methodology was used in the study?",
+        "expected_answer": null,
+        "expected_contexts": null
+    }
+]

@@ -1,0 +1,1 @@
+"""DocuMind — Enterprise RAG Copilot."""

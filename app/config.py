@@ -38,7 +38,9 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: str = ""
 
     # ── Model Configuration ─────────────────────────────────────────────
-    LLM_MODEL: str = "gemini-3.6-flash"
+    LLM_MODEL: str = "gemini-3.5-flash-lite"
+    LLM_FALLBACK_MODELS: list[str] = ["gemini-3.1-flash-lite", "gemini-3-flash-preview"]
+    LLM_TIMEOUT_SECONDS: int = 30
     EMBEDDING_MODEL: str = "gemini-embedding-001"
     EMBEDDING_DIMENSIONS: int = 3072
 

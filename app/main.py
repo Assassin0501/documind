@@ -114,7 +114,10 @@ async def health_check():
     - Document and chunk counts
     """
     settings = get_settings()
-    health = HealthResponse()
+    health = HealthResponse(
+        llm_model=settings.LLM_MODEL,
+        embedding_model=settings.EMBEDDING_MODEL,
+    )
 
     # ── Check Gemini API ────────────────────────────────────────────────
     if not settings.has_api_key:

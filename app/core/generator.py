@@ -1,9 +1,10 @@
 """
 DocuMind — Gemini LLM Generator
 ==================================
-Generates answers from retrieved context using Gemini 2.0 Flash.
-Supports both streaming (SSE) and non-streaming generation with
-inline citation markers [1], [2], etc.
+Generates answers from retrieved context using Google Gemini (default:
+`gemini-3.5-flash-lite` with configurable free-tier fallback models).
+Supports both native async streaming (SSE) and non-streaming generation
+with HTTP timeouts and inline citation markers [1], [2], etc.
 """
 
 from __future__ import annotations
@@ -47,27 +48,66 @@ If the provided sources don't contain the answer, respond with:
 
 class Generator:
     """
-    Generates answers using Gemini 2.0 Flash with streaming support.
+    Generates answers using Google Gemini with native async streaming support.
 
     Takes retrieved and reranked chunks, formats them as context,
     and prompts Gemini to produce an answer with inline citations.
+    Includes an HTTP timeout and automatic fallback across configured
+    free-tier Gemini models when transient capacity/timeout errors occur
+    before any output tokens are emitted.
     """
 
     def __init__(self):
         self._client = None
         self._settings = get_settings()
         self._initialized = False
+        self.last_model_used: Optional[str] = None
+
+    def _model_candidates(self) -> List[str]:
+        """Return ordered, deduplicated list of primary + fallback LLM models."""
+        candidates: List[str] = []
+        for model in [self._settings.LLM_MODEL, *self._settings.LLM_FALLBACK_MODELS]:
+            if model and model not in candidates:
+                candidates.append(model)
+        return candidates
+
+    @staticmethod
+    def _is_retryable_error(exc: Exception) -> bool:
+        """Return True for transient timeout / overload / rate-limit errors."""
+        msg = str(exc).lower()
+        retry_markers = (
+            "timeout",
+            "timed out",
+            "deadline_exceeded",
+            "503",
+            "504",
+            "unavailable",
+            "resource_exhausted",
+            "429",
+            "high demand",
+        )
+        return any(marker in msg for marker in retry_markers)
 
     async def initialize(self) -> None:
-        """Initialize the Gemini client for generation."""
+        """Initialize the Gemini client with an explicit HTTP timeout."""
         if self._initialized:
             return
 
         from google import genai
+        from google.genai import types
 
-        self._client = genai.Client(api_key=self._settings.GEMINI_API_KEY)
+        timeout_ms = max(5, int(self._settings.LLM_TIMEOUT_SECONDS)) * 1000
+        self._client = genai.Client(
+            api_key=self._settings.GEMINI_API_KEY,
+            http_options=types.HttpOptions(timeout=timeout_ms),
+        )
         self._initialized = True
-        logger.info("Generator initialized with model: %s", self._settings.LLM_MODEL)
+        logger.info(
+            "Generator initialized (primary=%s, fallbacks=%s, timeout=%ss)",
+            self._settings.LLM_MODEL,
+            self._settings.LLM_FALLBACK_MODELS,
+            self._settings.LLM_TIMEOUT_SECONDS,
+        )
 
     def _build_prompt(
         self,
@@ -136,27 +176,47 @@ Please answer the question using the sources above. Remember to cite your source
 
         messages = self._build_prompt(query, chunks, conversation_history)
 
-        try:
-            from google.genai import types
+        from google.genai import types
 
-            response = await asyncio.to_thread(
-                self._client.models.generate_content,
-                model=self._settings.LLM_MODEL,
-                contents=messages,
-                config=types.GenerateContentConfig(
-                    system_instruction=SYSTEM_PROMPT,
-                    temperature=0.3,
-                    max_output_tokens=2048,
-                ),
-            )
+        config = types.GenerateContentConfig(
+            system_instruction=SYSTEM_PROMPT,
+            temperature=0.3,
+            max_output_tokens=2048,
+        )
 
-            answer = response.text
-            logger.info("Generated answer: %d chars", len(answer))
-            return answer
+        last_error: Optional[Exception] = None
+        candidates = self._model_candidates()
+        for idx, model in enumerate(candidates):
+            try:
+                response = await asyncio.wait_for(
+                    self._client.aio.models.generate_content(
+                        model=model,
+                        contents=messages,
+                        config=config,
+                    ),
+                    timeout=self._settings.LLM_TIMEOUT_SECONDS,
+                )
+                answer = response.text or ""
+                if not answer.strip():
+                    raise RuntimeError(f"Model '{model}' returned an empty response.")
+                self.last_model_used = model
+                logger.info("Generated answer with %s: %d chars", model, len(answer))
+                return answer
+            except Exception as e:
+                last_error = e
+                has_fallback = idx < len(candidates) - 1
+                if has_fallback and self._is_retryable_error(e):
+                    logger.warning(
+                        "Model '%s' failed transiently (%s); trying fallback '%s'",
+                        model,
+                        e,
+                        candidates[idx + 1],
+                    )
+                    continue
+                logger.error("Generation failed on model '%s': %s", model, e)
+                raise RuntimeError(f"Failed to generate answer ({model}): {e}") from e
 
-        except Exception as e:
-            logger.error("Generation failed: %s", e)
-            raise RuntimeError(f"Failed to generate answer: {e}") from e
+        raise RuntimeError(f"Failed to generate answer across all models: {last_error}")
 
     async def generate_stream(
         self,
@@ -165,17 +225,14 @@ Please answer the question using the sources above. Remember to cite your source
         conversation_history: Optional[list] = None,
     ) -> AsyncGenerator[str, None]:
         """
-        Generate a streaming answer (yields tokens).
+        Generate a streaming answer (yields tokens) using native async streaming.
 
-        Yields individual text tokens as they're generated.
+        Never blocks FastAPI's event loop. Applies explicit timeouts and falls
+        back to secondary configured free-tier models if a transient failure
+        occurs before any tokens have been emitted.
 
-        Args:
-            query: User's question.
-            chunks: Retrieved and ranked source chunks.
-            conversation_history: Previous conversation messages.
-
-        Yields:
-            Text tokens as they arrive from Gemini.
+        Raises:
+            RuntimeError: If generation fails on all candidate models.
         """
         if not self._initialized:
             await self.initialize()
@@ -189,29 +246,62 @@ Please answer the question using the sources above. Remember to cite your source
 
         messages = self._build_prompt(query, chunks, conversation_history)
 
-        try:
-            from google.genai import types
+        from google.genai import types
 
-            # Use generate_content_stream for streaming generation
-            response = await asyncio.to_thread(
-                self._client.models.generate_content_stream,
-                model=self._settings.LLM_MODEL,
-                contents=messages,
-                config=types.GenerateContentConfig(
-                    system_instruction=SYSTEM_PROMPT,
-                    temperature=0.3,
-                    max_output_tokens=2048,
-                ),
-            )
+        config = types.GenerateContentConfig(
+            system_instruction=SYSTEM_PROMPT,
+            temperature=0.3,
+            max_output_tokens=2048,
+        )
 
-            # Yield tokens from the streaming response
-            for chunk in response:
-                if chunk.text:
-                    yield chunk.text
+        candidates = self._model_candidates()
+        last_error: Optional[Exception] = None
+        for idx, model in enumerate(candidates):
+            emitted_any = False
+            try:
+                stream = await asyncio.wait_for(
+                    self._client.aio.models.generate_content_stream(
+                        model=model,
+                        contents=messages,
+                        config=config,
+                    ),
+                    timeout=self._settings.LLM_TIMEOUT_SECONDS,
+                )
+                stream_iter = stream.__aiter__()
+                while True:
+                    try:
+                        chunk = await asyncio.wait_for(
+                            stream_iter.__anext__(),
+                            timeout=self._settings.LLM_TIMEOUT_SECONDS,
+                        )
+                    except StopAsyncIteration:
+                        break
+                    if chunk.text:
+                        if not emitted_any:
+                            emitted_any = True
+                            self.last_model_used = model
+                            logger.info("Streaming started with model '%s'", model)
+                        yield chunk.text
 
-        except Exception as e:
-            logger.error("Streaming generation failed: %s", e)
-            yield f"\n\n❌ Generation error: {e}"
+                if not emitted_any:
+                    raise RuntimeError(f"Model '{model}' completed stream with zero text tokens.")
+                return
+
+            except Exception as e:
+                last_error = e
+                has_fallback = idx < len(candidates) - 1
+                if not emitted_any and has_fallback and self._is_retryable_error(e):
+                    logger.warning(
+                        "Streaming model '%s' failed transiently before first token (%s); trying fallback '%s'",
+                        model,
+                        e,
+                        candidates[idx + 1],
+                    )
+                    continue
+                logger.error("Streaming generation failed on model '%s': %s", model, e)
+                raise RuntimeError(f"Generation failed ({model}): {e}") from e
+
+        raise RuntimeError(f"Streaming generation failed across all models: {last_error}")
 
 
 # ---------------------------------------------------------------------------

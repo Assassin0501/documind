@@ -279,6 +279,13 @@ class RAGPipeline:
                 full_answer += token
                 yield json.dumps({"event": "token", "data": token})
 
+            if not full_answer.strip():
+                yield json.dumps({
+                    "event": "error",
+                    "data": "The model returned an empty response. Please try again.",
+                })
+                return
+
             # Save to history after complete
             await self._save_to_history(conversation_id, "user", query)
             await self._save_to_history(
@@ -288,7 +295,11 @@ class RAGPipeline:
                 sources_json=json.dumps(sources),
             )
 
-            yield json.dumps({"event": "done", "data": ""})
+            yield json.dumps({
+                "event": "done",
+                "data": "",
+                "model": self._generator.last_model_used or self._settings.LLM_MODEL,
+            })
 
         except Exception as e:
             logger.error("Pipeline streaming error: %s", e)

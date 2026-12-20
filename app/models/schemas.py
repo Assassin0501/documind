@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 # ---------------------------------------------------------------------------
@@ -39,8 +39,7 @@ class DocumentInfo(BaseModel):
     error_message: Optional[str] = None
     created_at: datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class DocumentListResponse(BaseModel):
@@ -143,3 +142,5 @@ class HealthResponse(BaseModel):
     database: str = "unchecked"         # "connected", "error"
     documents_count: int = 0
     chunks_count: int = 0
+    llm_model: str = ""
+    embedding_model: str = ""

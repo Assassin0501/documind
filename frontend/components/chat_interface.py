@@ -31,6 +31,14 @@ def render_chat_message(role: str, content: str, sources: Optional[List[Dict]] =
             _render_inline_citations(sources)
 
 
+def _truncate_snippet(text: str, max_chars: int = 420) -> str:
+    """Truncate source text on a word boundary so codes/terms stay legible."""
+    if len(text) <= max_chars:
+        return text
+    clipped = text[:max_chars].rsplit(" ", 1)[0]
+    return (clipped if clipped else text[:max_chars]) + "..."
+
+
 def _render_inline_citations(sources: List[Dict]):
     """Render citation cards inline after a message."""
     if not sources:
@@ -46,8 +54,7 @@ def _render_inline_citations(sources: List[Dict]):
 
             page_str = f" · Page {page}" if page else ""
             score_pct = f" · {score:.0%}" if score else ""
-            raw_display = text[:300] + "..." if len(text) > 300 else text
-            display_text = html.escape(raw_display)
+            display_text = html.escape(_truncate_snippet(text, 420))
 
             st.markdown(
                 f"""
@@ -71,118 +78,113 @@ def stream_response(backend_url: str, query: str, conversation_id: Optional[str]
     """
     Send a streaming query to the backend and render tokens in real-time.
 
-    Args:
-        backend_url: Backend API base URL.
-        query: User's question.
-        conversation_id: Optional conversation ID for continuity.
+    Never leaves an empty assistant bubble on timeouts, silent disconnects,
+    or backend error events.
 
     Returns:
-        Dict with 'answer', 'sources', and 'conversation_id'.
+        Dict with 'answer', 'sources', 'conversation_id', and 'error'.
     """
     full_answer = ""
     sources = []
     conv_id = conversation_id
+    had_error = False
+    error_message = ""
 
-    try:
-        response = requests.post(
-            f"{backend_url}/api/chat/stream",
-            json={
-                "query": query,
-                "conversation_id": conversation_id,
-            },
-            stream=True,
-            timeout=120,
-        )
+    with st.chat_message("assistant", avatar=":material/psychology:"):
+        message_placeholder = st.empty()
+        sources_container = st.container()
 
-        if response.status_code != 200:
-            return {
-                "answer": f"❌ Backend error: {response.status_code}",
-                "sources": [],
-                "conversation_id": conversation_id or "",
-            }
-
-        # Stream tokens with typewriter effect
-        with st.chat_message("assistant", avatar=":material/psychology:"):
-            message_placeholder = st.empty()
-            sources_container = st.container()
-
-            for line in response.iter_lines(decode_unicode=True):
-                if not line:
-                    continue
-
-                # Parse SSE format: "data: {...}"
-                if line.startswith("data:"):
-                    data_str = line[5:].strip()
-                elif line.startswith("data: "):
-                    data_str = line[6:].strip()
+        try:
+            with requests.post(
+                f"{backend_url}/api/chat/stream",
+                json={
+                    "query": query,
+                    "conversation_id": conversation_id,
+                },
+                stream=True,
+                timeout=(10, 60),
+            ) as response:
+                if response.status_code != 200:
+                    had_error = True
+                    error_message = f"Backend returned HTTP {response.status_code}."
+                    message_placeholder.error(error_message, icon=":material/error:")
                 else:
-                    continue
+                    for line in response.iter_lines(decode_unicode=True):
+                        if not line:
+                            continue
 
-                if not data_str:
-                    continue
+                        if line.startswith("data:"):
+                            data_str = line[5:].strip()
+                        else:
+                            continue
 
-                try:
-                    event_data = json.loads(data_str)
-                except json.JSONDecodeError:
-                    continue
+                        if not data_str:
+                            continue
 
-                event_type = event_data.get("event", "")
+                        try:
+                            event_data = json.loads(data_str)
+                        except json.JSONDecodeError:
+                            continue
 
-                if event_type == "sources":
-                    sources = event_data.get("data", [])
-                    conv_id = event_data.get("conversation_id", conv_id)
+                        event_type = event_data.get("event", "")
 
-                elif event_type == "token":
-                    token = event_data.get("data", "")
-                    full_answer += token
-                    # Update the placeholder with accumulated text
-                    message_placeholder.markdown(full_answer + "▌")
+                        if event_type == "sources":
+                            sources = event_data.get("data", [])
+                            conv_id = event_data.get("conversation_id", conv_id)
 
-                elif event_type == "done":
-                    # Remove cursor and show final answer
-                    message_placeholder.markdown(full_answer)
+                        elif event_type == "token":
+                            token = event_data.get("data", "")
+                            full_answer += token
+                            message_placeholder.markdown(full_answer + "▌")
 
-                elif event_type == "error":
-                    error_msg = event_data.get("data", "Unknown error")
-                    full_answer += f"\n\n❌ Error: {error_msg}"
-                    message_placeholder.markdown(full_answer)
+                        elif event_type == "done":
+                            if full_answer:
+                                message_placeholder.markdown(full_answer)
 
-            # Render final answer without cursor if stream ended without 'done'
-            if full_answer:
-                message_placeholder.markdown(full_answer)
+                        elif event_type == "error":
+                            had_error = True
+                            error_message = str(event_data.get("data", "Unknown error"))
+                            if full_answer:
+                                message_placeholder.markdown(full_answer)
+                                st.error(f"Stream interrupted: {error_message}", icon=":material/error:")
+                            else:
+                                message_placeholder.error(f"Generation error: {error_message}", icon=":material/error:")
 
-            # Show citation cards
-            if sources:
-                with sources_container:
-                    _render_inline_citations(sources)
+                    if not had_error:
+                        if full_answer.strip():
+                            message_placeholder.markdown(full_answer)
+                        else:
+                            had_error = True
+                            error_message = "No response was received from the model. Please try again."
+                            message_placeholder.warning(error_message, icon=":material/warning:")
 
-    except requests.ConnectionError:
-        return {
-            "answer": "❌ **Cannot connect to the backend.** Please start the FastAPI server.",
-            "sources": [],
-            "conversation_id": conversation_id or "",
-        }
-    except requests.Timeout:
-        return {
-            "answer": "❌ **Request timed out.** The query took too long to process.",
-            "sources": [],
-            "conversation_id": conversation_id or "",
-        }
-    except Exception as e:
-        return {
-            "answer": f"❌ An error occurred: {e}",
-            "sources": [],
-            "conversation_id": conversation_id or "",
-        }
+                    if sources:
+                        with sources_container:
+                            _render_inline_citations(sources)
+
+        except requests.ConnectionError:
+            had_error = True
+            error_message = "Cannot connect to the backend. Please ensure FastAPI is running on port 8000."
+            message_placeholder.error(error_message, icon=":material/error:")
+        except requests.Timeout:
+            had_error = True
+            error_message = "Request timed out while waiting for the model. Please try again."
+            message_placeholder.error(error_message, icon=":material/error:")
+        except Exception as e:
+            had_error = True
+            error_message = f"An error occurred: {e}"
+            message_placeholder.error(error_message, icon=":material/error:")
 
     return {
         "answer": full_answer,
         "sources": sources,
         "conversation_id": conv_id or "",
+        "error": had_error,
+        "error_message": error_message,
     }
 
 
-def render_chat_interface():
+def render_chat_interface(show_welcome: bool = True):
     """Render chat history or return a clearable placeholder holding the welcome card."""
     if "messages" not in st.session_state:
         st.session_state.messages = []
@@ -192,7 +194,7 @@ def render_chat_interface():
         render_chat_message(msg["role"], msg["content"], msg.get("sources"))
 
     # Welcome message if no history (wrapped in st.empty so first query clears it cleanly)
-    if not st.session_state.messages:
+    if show_welcome and not st.session_state.messages:
         welcome_slot = st.empty()
         with welcome_slot.container():
             st.markdown(

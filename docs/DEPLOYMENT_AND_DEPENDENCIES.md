@@ -12,7 +12,7 @@ Use this reference before testing any `dev`, `staging`, or `main` build. Every d
 | :--- | :--- | :--- | :--- |
 | **Google Gemini API Key** | Authenticates embeddings + LLM generation | `.env` → `GEMINI_API_KEY` | `/health` reports `"gemini_api": "missing_key"` or `"error"`; uploads skip embeddings; chat returns errors |
 | **Gemini Embedding Model** (`gemini-embedding-001`) | Generates 3072-dim vectors (`RETRIEVAL_DOCUMENT` / `RETRIEVAL_QUERY`) | `app/config.py` (`EMBEDDING_MODEL`, `EMBEDDING_DIMENSIONS=3072`) | Document ingestion fails to vectorize; queries cannot search ChromaDB |
-| **Gemini LLM** (`gemini-3.6-flash`) | Generates & streams answers (`generate_content_stream`) | `app/config.py` (`LLM_MODEL`) | Chat stream returns `error` SSE event (404 if deprecated model name, 429 if free-tier rate limit exceeded) |
+| **Gemini LLM** (`gemini-3.5-flash-lite` + fallbacks) | Generates & streams answers via native async `aio.models.generate_content_stream` (`30s` timeout, fallback chain: `gemini-3.1-flash-lite`, `gemini-3-flash-preview`) | `app/config.py` (`LLM_MODEL`, `LLM_FALLBACK_MODELS`, `LLM_TIMEOUT_SECONDS`) | Chat stream returns `error` SSE event if all free-tier candidates time out / hit 429 / 503 |
 | **Gemini Free-Tier Quota** | Rate limits (RPM / TPM / RPD) on AI Studio free tier | Google AI Studio dashboard | Batch uploads (>100 chunks) or rapid consecutive queries trigger 429 backoff/errors |
 | **Google Fonts CDN** | Loads `Inter` typography for Streamlit UI | `.streamlit/config.toml` (`fonts.googleapis.com`) | Falls back to system sans-serif if offline (icons still work because `Material Symbols Rounded` is bundled by Streamlit) |
 
@@ -42,7 +42,9 @@ Use this reference before testing any `dev`, `staging`, or `main` build. Every d
 
 Before verifying any deployment, confirm `.env` exists (never committed to git) and defines:
 - `GEMINI_API_KEY` — valid Google AI Studio key (not `"your-key-here"`).
-- `LLM_MODEL` — `gemini-3.6-flash` (do not revert to deprecated `gemini-2.0-flash`).
+- `LLM_MODEL` — `gemini-3.5-flash-lite` (avoid retired `gemini-2.5-flash` and overloaded `gemini-3.6-flash`).
+- `LLM_FALLBACK_MODELS` — optional JSON list fallback chain (defaults to `["gemini-3.1-flash-lite", "gemini-3-flash-preview"]`).
+- `LLM_TIMEOUT_SECONDS` — per-attempt timeout in seconds (defaults to `30`).
 - `EMBEDDING_MODEL` — `gemini-embedding-001`.
 - `BACKEND_URL` — `http://localhost:8000` locally, or `http://backend:8000` inside `docker-compose.yml`.
 

@@ -19,7 +19,12 @@ from sse_starlette.sse import EventSourceResponse
 
 from app.core.pipeline import get_pipeline
 from app.models.database import ChatHistory, get_session_factory
-from app.models.schemas import ChatRequest, ChatResponse
+from app.models.schemas import (
+    ChatRequest,
+    ChatResponse,
+    ConversationListResponse,
+    ConversationSummary,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -49,6 +54,8 @@ async def chat(request: ChatRequest):
         query=request.query,
         conversation_id=request.conversation_id,
         top_k=request.top_k,
+        use_hyde=request.use_hyde,
+        use_reranker=request.use_reranker,
     )
 
     return response
@@ -82,6 +89,8 @@ async def chat_stream(request: ChatRequest):
             query=request.query,
             conversation_id=request.conversation_id,
             top_k=request.top_k,
+            use_hyde=request.use_hyde,
+            use_reranker=request.use_reranker,
         ):
             event_data = json.loads(event_json)
             yield {
@@ -90,6 +99,55 @@ async def chat_stream(request: ChatRequest):
             }
 
     return EventSourceResponse(event_generator())
+
+
+# ---------------------------------------------------------------------------
+# GET /api/chat/conversations
+# ---------------------------------------------------------------------------
+@router.get(
+    "/conversations",
+    response_model=ConversationListResponse,
+    summary="List saved conversations",
+)
+async def list_conversations(limit: int = 20):
+    """Return recent saved conversations ordered by most recent message."""
+    factory = get_session_factory()
+    async with factory() as session:
+        result = await session.execute(
+            select(ChatHistory).order_by(ChatHistory.created_at.desc())
+        )
+        rows = result.scalars().all()
+
+    grouped: dict[str, dict] = {}
+    for msg in rows:
+        entry = grouped.get(msg.conversation_id)
+        if entry is None:
+            grouped[msg.conversation_id] = {
+                "conversation_id": msg.conversation_id,
+                "first_user": msg.content if msg.role == "user" else "",
+                "fallback": msg.content,
+                "message_count": 1,
+                "updated_at": msg.created_at.isoformat(),
+            }
+        else:
+            entry["message_count"] += 1
+            if msg.role == "user":
+                entry["first_user"] = msg.content
+
+    summaries = []
+    for entry in list(grouped.values())[: max(1, min(limit, 100))]:
+        raw_title = (entry["first_user"] or entry["fallback"] or "New conversation").strip().replace("\n", " ")
+        title = raw_title[:48] + "..." if len(raw_title) > 48 else raw_title
+        summaries.append(
+            ConversationSummary(
+                conversation_id=entry["conversation_id"],
+                title=title,
+                message_count=entry["message_count"],
+                updated_at=entry["updated_at"],
+            )
+        )
+
+    return ConversationListResponse(conversations=summaries, total=len(summaries))
 
 
 # ---------------------------------------------------------------------------

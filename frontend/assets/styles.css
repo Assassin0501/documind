@@ -638,3 +638,54 @@ header[data-testid="stHeader"] {
         opacity: 1;
     }
 }
+
+
+/* ── Phase 3 & 4: Pipeline Trace Chips & Citation Highlights ── */
+.pipeline-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin: 0.35rem 0 0.5rem 0;
+}
+
+.pipeline-chip {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--border-subtle);
+    border-radius: 999px;
+    padding: 0.12rem 0.55rem;
+    font-size: 0.68rem;
+    color: var(--text-secondary);
+    letter-spacing: 0.02em;
+}
+
+.cited-pill,
+.retrieved-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.12rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.65rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+.cited-pill {
+    background: rgba(16, 185, 129, 0.15);
+    color: #34d399;
+    border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.retrieved-pill {
+    background: rgba(148, 163, 184, 0.12);
+    color: #94a3b8;
+    border: 1px solid rgba(148, 163, 184, 0.25);
+}
+
+.citation-highlight {
+    background: rgba(124, 58, 237, 0.3);
+    color: #f5f3ff;
+    padding: 0 0.15rem;
+    border-radius: 3px;
+}

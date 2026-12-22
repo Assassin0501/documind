@@ -51,11 +51,14 @@ class Settings(BaseSettings):
     CHUNK_SIZE: int = 512          # tokens per chunk
     CHUNK_OVERLAP: int = 50        # token overlap between chunks
 
-    # ── Retrieval ───────────────────────────────────────────────────────
+    # ── Retrieval & Query Processing (Phase 3) ──────────────────────────
     SEMANTIC_TOP_K: int = 20       # ChromaDB results
     BM25_TOP_K: int = 20           # BM25 results
     RERANK_TOP_K: int = 5          # final reranked results
     RRF_K: int = 60                # RRF smoothing constant
+    ENABLE_HYDE: bool = True       # HyDE query rewriting before dense search
+    HYDE_TIMEOUT_SECONDS: int = 12 # Graceful fallback to raw query if exceeded
+    ENABLE_RERANKER: bool = True   # Local CPU cross-encoder reranking
 
     # ── Paths ───────────────────────────────────────────────────────────
     UPLOAD_DIR: str = str(UPLOAD_DIR)

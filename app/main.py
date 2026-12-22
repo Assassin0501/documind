@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import func, select
 
 from app.config import ensure_directories, get_settings
+from app.core.bm25_index import get_bm25_index, hydrate_bm25_from_db
 from app.core.embeddings import get_embedder
 from app.models.database import Document, Chunk, init_db, close_db, get_db_session, get_session_factory
 from app.models.schemas import HealthResponse
@@ -46,6 +47,13 @@ async def lifespan(app: FastAPI):
     # Initialize database
     await init_db()
     logger.info("✓ Database initialized")
+
+    # Hydrate BM25 sparse index from SQLite chunks (Phase 3)
+    try:
+        bm25_count = await hydrate_bm25_from_db()
+        logger.info(f"✓ BM25 index hydrated ({bm25_count} chunks)")
+    except Exception as e:
+        logger.warning(f"✗ BM25 hydration failed: {e}")
 
     # Check Gemini API connectivity
     settings = get_settings()
@@ -117,6 +125,9 @@ async def health_check():
     health = HealthResponse(
         llm_model=settings.LLM_MODEL,
         embedding_model=settings.EMBEDDING_MODEL,
+        bm25_chunks_count=get_bm25_index().count(),
+        hyde_enabled=settings.ENABLE_HYDE,
+        reranker_enabled=settings.ENABLE_RERANKER,
     )
 
     # ── Check Gemini API ────────────────────────────────────────────────

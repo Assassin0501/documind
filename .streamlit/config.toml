@@ -23,6 +23,7 @@ textColor = "#e8e8f0"
 [server]
 headless = true
 runOnSave = true
+maxUploadSize = 50
 
 [browser]
 gatherUsageStats = false

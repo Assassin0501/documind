@@ -222,6 +222,22 @@ section[data-testid="stSidebar"] .stMarkdown {
     color: var(--text-secondary) !important;
 }
 
+[data-testid="stFileUploaderDropzoneInstructions"],
+[data-testid="stFileUploaderDropzoneInstructions"] > div {
+    min-width: 0 !important;
+    max-width: 100% !important;
+}
+
+[data-testid="stFileUploaderDropzoneInstructions"] span,
+[data-testid="stFileUploaderDropzoneInstructions"] small {
+    white-space: normal !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
+    line-height: 1.35 !important;
+    display: block !important;
+    word-break: break-word !important;
+}
+
 
 /* ── Text Inputs ───────────────────────────────────────────── */
 .stTextInput > div > div > input,
@@ -494,19 +510,32 @@ header[data-testid="stHeader"] {
     background: transparent;
 }
 
+.stTabs button[role="tab"],
 .stTabs [data-baseweb="tab"] {
     background: var(--bg-input) !important;
     border-radius: var(--radius-md) !important;
     color: var(--text-secondary) !important;
     border: 1px solid var(--border-subtle) !important;
     padding: 0.5rem 1.25rem !important;
+    min-height: 2.35rem !important;
     transition: all var(--transition-fast) !important;
 }
 
+.stTabs button[role="tab"] p,
+.stTabs [data-baseweb="tab"] p {
+    padding: 0 0.15rem !important;
+}
+
+.stTabs button[role="tab"][aria-selected="true"],
 .stTabs [aria-selected="true"] {
     background: var(--gradient-primary) !important;
     color: white !important;
     border-color: transparent !important;
+    padding: 0.5rem 1.25rem !important;
+}
+
+.stTabs [data-baseweb="tab-highlight"] {
+    display: none !important;
 }
 
 /* Expanders */

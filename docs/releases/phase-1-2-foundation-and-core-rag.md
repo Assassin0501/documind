@@ -29,17 +29,17 @@
 | :--- | :--- | :--- |
 | `.gitignore`, `.env.example`, `requirements.txt` | Added / Modified | Ignore secrets/runtime DBs/`.agents/` skills, document env vars, pin dependencies |
 | `Dockerfile`, `docker-compose.yml` | Added | Containerize backend (`8000`) and frontend (`8501`) services |
-| `app/config.py`, `app/main.py` | Added / Modified | Centralized `pydantic-settings` config (`gemini-3.6-flash`), FastAPI lifespan, CORS, `/health` |
+| `app/config.py`, `app/main.py`, `app/models/schemas.py` | Added / Modified | Centralized config (`gemini-3.5-flash-lite` + fallbacks + `30s` timeout), FastAPI lifespan, CORS, `/health` exposing `llm_model` & `embedding_model` |
 | `app/models/database.py`, `app/models/schemas.py` | Added | Async SQLAlchemy tables (`documents`, `chunks`, `chat_history`) & Pydantic API contracts |
 | `app/core/ingestion.py`, `app/utils/text_processing.py` | Added | PyMuPDF/DOCX/TXT/MD parsing, NFC cleaning, Python 3.14-safe sentence splitting, semantic chunking |
 | `app/core/embeddings.py` | Added | `GeminiEmbedder` (`gemini-embedding-001`) with batching (`100`) and exponential backoff |
 | `app/core/vectorstore.py` | Modified | Persistent ChromaDB client, cosine similarity query, upsert, metadata deletion |
-| `app/core/generator.py` | Modified | Citation-grounded prompt, `gemini-3.6-flash`, fixed streaming via `generate_content_stream()` |
-| `app/core/pipeline.py`, `app/utils/citation_mapper.py` | Modified | End-to-end Naive RAG orchestrator (`query` / `query_stream`), history load/save, `[1][2]` mapping |
+| `app/core/generator.py` | Modified | Citation-grounded prompt, native async `aio.models.generate_content_stream()`, HTTP timeout (`30s`), free-tier fallback chain |
+| `app/core/pipeline.py`, `app/utils/citation_mapper.py` | Modified | End-to-end Naive RAG orchestrator (`query` / `query_stream`), empty-response guard, history load/save, `[1][2]` mapping |
 | `app/api/routes_documents.py`, `app/api/routes_chat.py`, `app/api/routes_eval.py` | Added / Modified | Upload/list/delete endpoints, chat + SSE stream + history endpoints, Phase 5 eval stubs |
 | `app/core/bm25_index.py`, `retriever.py`, `reranker.py`, `query_transform.py` | Added | Phase 3 stubs scaffolded for hybrid retrieval, RRF, CPU reranking, and HyDE |
-| `.streamlit/config.toml`, `frontend/assets/styles.css` | Modified | Native Inter Google Font theming, primary/secondary button styles, dropzone & card overflow fixes |
-| `frontend/app.py`, `document_manager.py`, `chat_interface.py`, `citation_viewer.py`, `eval_dashboard.py` | Modified | Fixed `*` font override breaking Material icons, welcome-card `st.empty()` clear, HTML escaping, `width="stretch"` |
+| `.streamlit/config.toml`, `frontend/assets/styles.css` | Modified | Native Inter font, `maxUploadSize=50`, tab pill padding, dropzone wrapping, primary/secondary buttons, card overflow fixes |
+| `frontend/app.py`, `document_manager.py`, `chat_interface.py`, `citation_viewer.py`, `eval_dashboard.py` | Modified | Preserved Material icons, fixed `chat_input` order above/below container, error UI (no empty bubble), truthful footer model from `/health`, singular/plural counts, word-boundary snippet truncation |
 | `tests/test_ingestion.py`, `tests/test_e2e.py` | Added | 29 unit tests for ingestion + E2E API/SSE integration test |
 | `docs/documind_architecture.drawio`, `docs/documind_sequence_nontechnical.drawio`, `docs/NON_TECHNICAL_EXPLANATION.md`, `docs/DEPLOYMENT_AND_DEPENDENCIES.md` | Added | Visual draw.io architecture, non-technical UML sequence models, and dependency/deployment docs |
 
@@ -69,9 +69,11 @@ See full matrix in [DEPLOYMENT_AND_DEPENDENCIES.md](../DEPLOYMENT_AND_DEPENDENCI
 
 ## 5. Automated Checks Run
 
-- `tests/test_ingestion.py`: 29/29 unit tests passing (per Phase 1/2 verification).
-- `tests/test_e2e.py`: Upload → Embed → Non-stream/Stream Query → Delete verified against running backend in Phase 2.
-- `py_compile` & Streamlit `AppTest` (`-W error::DeprecationWarning` with mocked backend): `0` exceptions, `0` deprecation warnings.
+- `venv\Scripts\pytest.exe tests\test_ingestion.py tests\test_generator_qa.py -v`: `34/34` unit tests passing (`2.60s`).
+- `py_compile`: passed on all modified backend and frontend Python files.
+- Streamlit `AppTest` (`-W error::DeprecationWarning`): `6/6` cases passed (backend offline, SSE error event, empty SSE stream, request timeout, HTTP 500, happy SSE stream).
+- Live backend E2E QA suite (`.pdf`, `.docx`, `.txt`, `.md` uploads, `400`/`404`/`422`/`501` errors, cross-doc non-streaming & SSE streaming chat, unanswerable refusal, empty-KB handling, history `GET`/`DELETE`, strict disk/SQLite/ChromaDB cleanup): all passed.
+- Live Chrome UI walkthrough (`http://localhost:8501`): verified Material icons, `1 doc · 71 chunks`, `Powered by gemini-3.5-flash-lite`, `50MB per file`, active tab pill padding, `chat_input` strictly below Turn 1 & Turn 2, word-boundary snippet truncation, `New chat` reset, `0` JS errors / `0` warnings.
 - `docs/documind_architecture.drawio` & `docs/documind_sequence_nontechnical.drawio`: XML-validated cleanly.
 
 ---

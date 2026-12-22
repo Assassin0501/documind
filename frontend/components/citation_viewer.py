@@ -38,8 +38,12 @@ def render_citation_cards(sources: List[Dict]):
         page_str = f" · Page {page}" if page else ""
         score_str = f" · {score:.0%}" if score else ""
 
-        # Truncate text for display
-        display_text = text[:200] + "..." if len(text) > 200 else text
+        # Word-boundary truncation so codes/terms aren't clipped mid-word
+        if len(text) > 420:
+            clipped = text[:420].rsplit(" ", 1)[0]
+            display_text = (clipped if clipped else text[:420]) + "..."
+        else:
+            display_text = text
 
         st.markdown(
             f"""

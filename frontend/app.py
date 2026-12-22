@@ -169,7 +169,7 @@ with st.sidebar:
                 </div>
                 <div style="display: flex; justify-content: space-between;">
                     <span style="color: #9090a8;">Knowledge Base</span>
-                    <span style="color: #e8e8f0;">{docs_count} docs · {chunks_count} chunks</span>
+                    <span style="color: #e8e8f0;">{docs_count} {'doc' if docs_count == 1 else 'docs'} · {chunks_count} {'chunk' if chunks_count == 1 else 'chunks'}</span>
                 </div>
             </div>
             """,
@@ -212,11 +212,13 @@ with st.sidebar:
 
     # ── Footer ──────────────────────────────────────────────────────────
     st.markdown('<div class="gradient-divider"></div>', unsafe_allow_html=True)
-    try:
-        from app.config import get_settings
-        active_model = get_settings().LLM_MODEL
-    except Exception:
-        active_model = "Google Gemini"
+    active_model = (health or {}).get("llm_model") or ""
+    if not active_model:
+        try:
+            from app.config import get_settings
+            active_model = get_settings().LLM_MODEL
+        except Exception:
+            active_model = "Google Gemini"
     st.markdown(
         f"""
         <div style="text-align: center; padding: 0.25rem 0 0.5rem 0;">
@@ -241,47 +243,47 @@ tab_chat, tab_eval = st.tabs([":material/chat: Chat", ":material/analytics: Eval
 
 # ── Chat Tab ───────────────────────────────────────────────────────────────
 with tab_chat:
-    # Render chat history (or welcome slot if empty)
-    welcome_slot = render_chat_interface()
-
-    # Chat input
+    # Reserve message area strictly ABOVE chat_input so new turns never render below the input box
+    messages_container = st.container()
     query = render_chat_input()
 
-    if query:
-        # Check backend connectivity
-        if not st.session_state.backend_online:
-            st.error(
-                "**Backend is offline.** Start the server with: "
-                "`uvicorn app.main:app --reload --port 8000`",
-                icon=":material/error:",
-            )
-        else:
-            # Clear the welcome card immediately so it doesn't persist alongside chat
-            if welcome_slot is not None:
-                welcome_slot.empty()
+    with messages_container:
+        # Avoid rendering the welcome card on the exact submit turn (prevents dimmed flash)
+        welcome_slot = render_chat_interface(show_welcome=not bool(query))
 
-            # Add user message to history and display it
-            st.session_state.messages.append({"role": "user", "content": query})
-            render_chat_message("user", query)
+        if query:
+            if not st.session_state.backend_online:
+                st.error(
+                    "**Backend is offline.** Start the server with: "
+                    "`uvicorn app.main:app --reload --port 8000`",
+                    icon=":material/error:",
+                )
+            else:
+                if welcome_slot is not None:
+                    welcome_slot.empty()
 
-            # Stream the response
-            result = stream_response(
-                backend_url=BACKEND_URL,
-                query=query,
-                conversation_id=st.session_state.conversation_id,
-            )
+                # Add user message to history and display it
+                st.session_state.messages.append({"role": "user", "content": query})
+                render_chat_message("user", query)
 
-            # Save assistant response to history
-            if result.get("answer"):
-                st.session_state.messages.append({
-                    "role": "assistant",
-                    "content": result["answer"],
-                    "sources": result.get("sources", []),
-                })
+                # Stream the response
+                result = stream_response(
+                    backend_url=BACKEND_URL,
+                    query=query,
+                    conversation_id=st.session_state.conversation_id,
+                )
 
-            # Update conversation ID
-            if result.get("conversation_id"):
-                st.session_state.conversation_id = result["conversation_id"]
+                # Save non-empty, successful assistant responses to history
+                if result.get("answer") and not result.get("error"):
+                    st.session_state.messages.append({
+                        "role": "assistant",
+                        "content": result["answer"],
+                        "sources": result.get("sources", []),
+                    })
+
+                # Update conversation ID
+                if result.get("conversation_id"):
+                    st.session_state.conversation_id = result["conversation_id"]
 
 
 # ── Evaluation Tab ─────────────────────────────────────────────────────────

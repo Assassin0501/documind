@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DocuMind — 6-Layer Enterprise RAG Copilot</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #0a0a0f;
+      --surface: rgba(255, 255, 255, 0.035);
+      --border: rgba(255, 255, 255, 0.09);
+      --text: #e8e8f0;
+      --muted: #9898b0;
+      --accent: #7c3aed;
+      --accent2: #3b82f6;
+      --teal: #14b8a6;
+      --grad: linear-gradient(135deg, #00d2ff 0%, #7b2ff7 52%, #fc5c7d 100%);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      min-height: 100vh;
+    }
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background:
+        radial-gradient(ellipse at 18% 15%, rgba(124, 58, 237, 0.16) 0%, transparent 50%),
+        radial-gradient(ellipse at 82% 85%, rgba(59, 130, 246, 0.12) 0%, transparent 50%);
+      z-index: -1;
+    }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 2rem 1.5rem 4rem; }
+    nav {
+      display: flex; align-items: center; justify-content: space-between;
+      padding-bottom: 2.5rem;
+    }
+    .brand {
+      font-size: 1.3rem; font-weight: 800; letter-spacing: -0.02em;
+      background: var(--grad); -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    .status-pill {
+      display: inline-flex; align-items: center; gap: 0.45rem;
+      padding: 0.35rem 0.85rem; border-radius: 999px; font-size: 0.78rem; font-weight: 600;
+      background: var(--surface); border: 1px solid var(--border); color: var(--muted);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #f59e0b; }
+    .dot.online { background: #10b981; box-shadow: 0 0 10px rgba(16, 185, 129, 0.7); }
+    .hero { text-align: center; padding: 2rem 0 3.5rem; }
+    .eyebrow {
+      display: inline-block; margin-bottom: 1rem; padding: 0.25rem 0.85rem;
+      border-radius: 999px; font-size: 0.76rem; font-weight: 600;
+      background: rgba(124, 58, 237, 0.15); border: 1px solid rgba(124, 58, 237, 0.35); color: #c4b5fd;
+    }
+    h1 {
+      font-size: clamp(2.1rem, 5vw, 3.6rem); font-weight: 800; line-height: 1.12;
+      letter-spacing: -0.03em; margin-bottom: 1.1rem;
+    }
+    h1 span { background: var(--grad); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+    .subtitle { max-width: 660px; margin: 0 auto 2rem; color: var(--muted); font-size: 1.05rem; }
+    .cta-row { display: flex; gap: 0.85rem; justify-content: center; flex-wrap: wrap; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 0.45rem;
+      padding: 0.8rem 1.5rem; border-radius: 12px; font-weight: 600; font-size: 0.95rem;
+      text-decoration: none; transition: transform 180ms ease, box-shadow 180ms ease;
+    }
+    .btn:hover { transform: translateY(-2px); }
+    .btn-primary {
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: #fff;
+      box-shadow: 0 8px 24px rgba(124, 58, 237, 0.35);
+    }
+    .btn-secondary {
+      background: var(--surface); border: 1px solid var(--border); color: var(--text);
+    }
+    .note { margin-top: 1rem; font-size: 0.78rem; color: var(--muted); }
+    section { margin-top: 3.5rem; }
+    h2 { font-size: 1.55rem; font-weight: 700; margin-bottom: 1.2rem; letter-spacing: -0.02em; }
+    .pipeline {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 0.85rem;
+    }
+    .card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+      padding: 1.15rem; backdrop-filter: blur(16px);
+    }
+    .layer-num {
+      font-size: 0.7rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+      color: #a78bfa; margin-bottom: 0.35rem;
+    }
+    .card h3 { font-size: 0.98rem; margin-bottom: 0.35rem; }
+    .card p { font-size: 0.82rem; color: var(--muted); }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; }
+    .tags { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.75rem; }
+    .tag {
+      padding: 0.28rem 0.75rem; border-radius: 999px; font-size: 0.78rem;
+      background: rgba(59, 130, 246, 0.12); border: 1px solid rgba(59, 130, 246, 0.28); color: #bfdbfe;
+    }
+    footer {
+      margin-top: 4rem; padding-top: 1.5rem; border-top: 1px solid var(--border);
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;
+      font-size: 0.82rem; color: var(--muted);
+    }
+    footer a { color: #a78bfa; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <nav>
+      <div class="brand">DocuMind</div>
+      <div class="status-pill" id="demo-status">
+        <span class="dot" id="status-dot"></span>
+        <span id="status-text">Live demo link configurable</span>
+      </div>
+    </nav>
+
+    <header class="hero">
+      <div class="eyebrow">Portfolio Project · 6-Layer Advanced RAG</div>
+      <h1>Ask your documents with <span>verifiable citations</span></h1>
+      <p class="subtitle">
+        DocuMind combines HyDE query rewriting, ChromaDB semantic search, Okapi BM25 keyword search,
+        Reciprocal Rank Fusion, local CPU cross-encoder reranking, and async Gemini streaming —
+        built for grounded, zero-hallucination answers at zero API cost.
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" id="launch-demo" href="https://github.com/Assassin0501/documind#quick-start" target="_blank" rel="noopener">
+          Launch Live Demo
+        </a>
+        <a class="btn btn-secondary" href="https://github.com/Assassin0501/documind" target="_blank" rel="noopener">
+          GitHub Repository
+        </a>
+        <a class="btn btn-secondary" href="./NON_TECHNICAL_EXPLANATION.md" target="_blank" rel="noopener">
+          Plain-English Guide
+        </a>
+      </div>
+      <p class="note" id="demo-note">
+        Free-tier demo hosts may take ~30–60s to wake after inactivity. Configure <code>LIVE_DEMO_URL</code> &amp; <code>BACKEND_HEALTH_URL</code> once deployed to Hugging Face Spaces, Cloud Run, or Oracle Cloud.
+      </p>
+    </header>
+
+    <section>
+      <h2>The 6-Layer RAG Pipeline</h2>
+      <div class="pipeline">
+        <div class="card">
+          <div class="layer-num">Layer 1</div>
+          <h3>Ingestion</h3>
+          <p>PyMuPDF, DOCX, TXT &amp; MD parsing into 512-token semantic chunks with 50-token overlap.</p>
+        </div>
+        <div class="card">
+          <div class="layer-num">Layer 2</div>
+          <h3>HyDE Rewrite</h3>
+          <p>Generates a hypothetical answer passage via Gemini Flash-Lite to boost recall.</p>
+        </div>
+        <div class="card">
+          <div class="layer-num">Layer 3</div>
+          <h3>Hybrid Search</h3>
+          <p>ChromaDB 3072-d cosine search (top-20) paired with Okapi BM25 keyword search (top-20).</p>
+        </div>
+        <div class="card">
+          <div class="layer-num">Layer 4</div>
+          <h3>RRF Fusion</h3>
+          <p>Reciprocal Rank Fusion (k=60) merges dense &amp; sparse ranks with no brittle weight tuning.</p>
+        </div>
+        <div class="card">
+          <div class="layer-num">Layer 5</div>
+          <h3>CPU Reranking</h3>
+          <p>Local <code>ms-marco-MiniLM-L-6-v2</code> cross-encoder narrows top-20 down to the sharpest top-5.</p>
+        </div>
+        <div class="card">
+          <div class="layer-num">Layer 6</div>
+          <h3>Cited Generation</h3>
+          <p>Async SSE streaming via <code>gemini-3.5-flash-lite</code> with fallback chain &amp; inline <code>[1][2]</code> proof.</p>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Key Engineering Highlights</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3>Evaluation &amp; Quality Assurance</h3>
+          <p>Built-in evaluation suite tracks <strong>Faithfulness</strong>, <strong>Context Precision</strong>, <strong>Context Recall</strong>, and <strong>Answer Relevance</strong>, persisting JSON runs and rendering live trend charts in the Evaluation tab.</p>
+        </div>
+        <div class="card">
+          <h3>Cost-Zero Reliability</h3>
+          <p>Runs on Google Gemini free tier (<code>gemini-embedding-001</code> + <code>gemini-3.5-flash-lite</code>) with 30s async timeouts, automatic fallback models (<code>3.1-flash-lite</code> → <code>3-flash-preview</code>), and local CPU reranking.</p>
+        </div>
+      </div>
+      <div class="tags">
+        <span class="tag">FastAPI (Async SSE)</span>
+        <span class="tag">Streamlit 1.60</span>
+        <span class="tag">Google Gemini API</span>
+        <span class="tag">ChromaDB</span>
+        <span class="tag">Okapi BM25</span>
+        <span class="tag">PyTorch CPU</span>
+        <span class="tag">Cross-Encoder</span>
+        <span class="tag">SQLAlchemy + SQLite</span>
+        <span class="tag">Docker Compose</span>
+      </div>
+    </section>
+
+    <footer>
+      <span>Built by <a href="https://github.com/Assassin0501" target="_blank" rel="noopener">Arya (Assassin0501)</a></span>
+      <span>
+        <a href="./documind_architecture.drawio">Architecture (.drawio)</a> ·
+        <a href="./documind_sequence_nontechnical.drawio">UML Sequence (.drawio)</a> ·
+        <a href="./DEPLOYMENT_AND_DEPENDENCIES.md">Dependencies</a>
+      </span>
+    </footer>
+  </div>
+
+  <script>
+    // Update these two URLs once your live backend/demo is hosted (no API keys ever belong here!)
+    const LIVE_DEMO_URL = "";
+    const BACKEND_HEALTH_URL = "";
+
+    if (LIVE_DEMO_URL) {
+      document.getElementById("launch-demo").href = LIVE_DEMO_URL;
+      document.getElementById("demo-note").textContent =
+        "Note: Free-tier demo containers may take ~30–60 seconds to wake after inactivity.";
+    }
+
+    if (BACKEND_HEALTH_URL) {
+      const dot = document.getElementById("status-dot");
+      const text = document.getElementById("status-text");
+      text.textContent = "Checking demo status…";
+      fetch(BACKEND_HEALTH_URL, { mode: "cors" })
+        .then((res) => (res.ok ? res.json() : Promise.reject(res.status)))
+        .then((data) => {
+          dot.classList.add("online");
+          text.textContent = `Demo online · ${data.documents_count ?? 0} docs indexed`;
+        })
+        .catch(() => {
+          text.textContent = "Demo sleeping / waking up";
+        });
+    }
+  </script>
+</body>
+</html>

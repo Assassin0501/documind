@@ -1,136 +1,120 @@
 """
-DocuMind — End-to-End RAG Pipeline Orchestrator
-=================================================
-Orchestrates the RAG pipeline:
-  Query → Embed → Vector Search → Generate (with streaming)
-
-Phase 2: Naive RAG (vector search only).
-Phase 3 will add BM25, RRF fusion, reranking, and HyDE.
+DocuMind — End-to-End 6-Layer RAG Pipeline Orchestrator
+=========================================================
+Orchestrates the full advanced RAG pipeline:
+  1. Ingestion (offline on upload): Parse → Chunk → Embed → ChromaDB + BM25
+  2. Query Processing: HyDE query rewriting (graceful fallback to raw query)
+  3. Hybrid Retrieval: ChromaDB dense (top-20) + BM25 sparse (top-20)
+  4. Fusion: Reciprocal Rank Fusion (RRF_K=60) → top-20 candidates
+  5. Reranking: Local CPU cross-encoder (ms-marco-MiniLM-L-6-v2) → top-5
+  6. Generation: Async Gemini streaming with inline [1][2] citations
 """
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
+import time
 import uuid
-from typing import AsyncGenerator, List, Optional
+from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple
 
 from app.config import get_settings
+from app.core.bm25_index import get_bm25_index, hydrate_bm25_from_db
 from app.core.embeddings import get_embedder
 from app.core.generator import get_generator
+from app.core.query_transform import get_query_transformer
+from app.core.reranker import get_reranker
+from app.core.retriever import get_retriever
 from app.core.vectorstore import get_vectorstore
-from app.models.database import ChatHistory, Chunk, Document, get_session_factory
-from app.models.schemas import (
-    ChatResponse,
-    ChunkMetadata,
-    CitationSource,
-)
-from app.utils.citation_mapper import build_citation_map
+from app.models.database import ChatHistory, get_session_factory
+from app.models.schemas import ChatResponse, ChunkMetadata
+from app.utils.citation_mapper import build_citation_map, extract_citation_indices
 
 logger = logging.getLogger(__name__)
 
 
 class RAGPipeline:
-    """
-    End-to-end orchestrator for the RAG pipeline.
-
-    Phase 2 (current): Naive RAG
-      1. Embed query via Gemini
-      2. Vector search in ChromaDB (top-k)
-      3. Generate answer with Gemini Flash (streaming or non-streaming)
-      4. Return answer with citation sources
-
-    Phase 3 will add: HyDE, BM25, RRF fusion, cross-encoder reranking.
-    """
+    """End-to-end orchestrator for DocuMind's 6-layer RAG pipeline."""
 
     def __init__(self):
         self._embedder = get_embedder()
         self._vectorstore = get_vectorstore()
+        self._bm25 = get_bm25_index()
+        self._transformer = get_query_transformer()
+        self._retriever = get_retriever()
+        self._reranker = get_reranker()
         self._generator = get_generator()
         self._settings = get_settings()
         self._initialized = False
 
     async def initialize(self) -> None:
-        """Initialize all pipeline components."""
+        """Initialize pipeline components and hydrate BM25 if empty."""
         if self._initialized:
             return
 
         await self._vectorstore.initialize()
         await self._generator.initialize()
+        if self._bm25.count() == 0:
+            try:
+                await hydrate_bm25_from_db()
+            except Exception as exc:
+                logger.warning("Could not hydrate BM25 index during pipeline init: %s", exc)
         self._initialized = True
-        logger.info("RAG Pipeline initialized (Phase 2: naive RAG)")
+        logger.info(
+            "RAG Pipeline initialized (6-layer: hyde=%s, reranker=%s, bm25_chunks=%d)",
+            self._settings.ENABLE_HYDE,
+            self._settings.ENABLE_RERANKER,
+            self._bm25.count(),
+        )
 
     async def _retrieve_chunks(
         self,
         query: str,
         top_k: int = 5,
-    ) -> List[ChunkMetadata]:
-        """
-        Retrieve relevant chunks for a query.
+        use_hyde: Optional[bool] = None,
+        use_reranker: Optional[bool] = None,
+    ) -> Tuple[List[ChunkMetadata], Dict[str, Any]]:
+        """Run Layers 2–5 (HyDE → Dense+BM25 → RRF → CPU Reranker)."""
+        candidate_k = max(self._settings.SEMANTIC_TOP_K, top_k)
+        candidates = await self._retriever.retrieve(
+            query=query,
+            top_k=candidate_k,
+            use_hyde=use_hyde,
+        )
+        stats: Dict[str, Any] = dict(self._retriever.last_stats)
 
-        Phase 2: Vector search only.
-        Phase 3: Will add BM25 + RRF + reranking.
+        if not candidates:
+            stats.update({"reranker_enabled": False, "reranker_ms": 0.0, "final_chunks": 0})
+            return [], stats
 
-        Args:
-            query: User's question.
-            top_k: Number of chunks to retrieve.
-
-        Returns:
-            List of ChunkMetadata objects with source info.
-        """
-        # Step 1: Embed the query
-        query_embedding = await self._embedder.embed_query(query)
-
-        # Step 2: Vector search
-        results = await self._vectorstore.query(
-            query_embedding=query_embedding,
+        run_reranker = self._settings.ENABLE_RERANKER if use_reranker is None else use_reranker
+        t_rerank = time.perf_counter()
+        final_chunks = await self._reranker.rerank(
+            query=query,
+            chunks=candidates,
             top_k=top_k,
+            enabled=run_reranker,
         )
+        rerank_ms = round((time.perf_counter() - t_rerank) * 1000, 1)
 
-        if not results["ids"]:
-            logger.info("No results found for query: '%s'", query[:80])
-            return []
-
-        # Step 3: Build ChunkMetadata objects with document names
-        chunks = []
-        for i, (chunk_id, text, metadata, distance) in enumerate(
-            zip(
-                results["ids"],
-                results["documents"],
-                results["metadatas"],
-                results["distances"],
-            )
-        ):
-            # Convert distance to similarity score (cosine: lower = more similar)
-            # ChromaDB cosine distance is in [0, 2], convert to [0, 1] similarity
-            similarity = max(0.0, 1.0 - distance)
-
-            chunks.append(
-                ChunkMetadata(
-                    chunk_id=chunk_id,
-                    document_id=metadata.get("document_id", ""),
-                    document_name=metadata.get("document_name", "Unknown"),
-                    page_number=metadata.get("page_number"),
-                    chunk_index=metadata.get("chunk_index", i),
-                    text=text,
-                    score=round(similarity, 4),
-                )
-            )
-
+        stats.update({
+            "reranker_enabled": run_reranker,
+            "reranker_ms": rerank_ms,
+            "final_chunks": len(final_chunks),
+        })
         logger.info(
-            "Retrieved %d chunks for query: '%s' (top score: %.3f)",
-            len(chunks),
-            query[:50],
-            chunks[0].score if chunks else 0,
+            "Pipeline retrieved %d final chunks (dense=%d, bm25=%d, rrf=%d, rerank=%s %.1fms)",
+            len(final_chunks),
+            stats.get("dense_hits", 0),
+            stats.get("bm25_hits", 0),
+            stats.get("rrf_count", 0),
+            run_reranker,
+            rerank_ms,
         )
-        return chunks
+        return final_chunks, stats
 
-    async def _get_conversation_history(
-        self,
-        conversation_id: str,
-    ) -> List[dict]:
-        """Load conversation history from the database."""
+    async def _get_conversation_history(self, conversation_id: str) -> List[dict]:
+        """Load last 3 exchanges (6 messages) for a conversation from SQLite."""
         factory = get_session_factory()
         async with factory() as session:
             from sqlalchemy import select
@@ -141,14 +125,10 @@ class RAGPipeline:
                 .order_by(ChatHistory.created_at)
             )
             messages = result.scalars().all()
-
-            history = []
-            for msg in messages[-6:]:  # Last 3 exchanges
-                history.append({
-                    "role": msg.role,
-                    "parts": [{"text": msg.content}],
-                })
-            return history
+            return [
+                {"role": msg.role, "parts": [{"text": msg.content}]}
+                for msg in messages[-6:]
+            ]
 
     async def _save_to_history(
         self,
@@ -157,7 +137,7 @@ class RAGPipeline:
         content: str,
         sources_json: Optional[str] = None,
     ) -> None:
-        """Save a message to chat history in the database."""
+        """Persist a single chat message to SQLite."""
         factory = get_session_factory()
         async with factory() as session:
             entry = ChatHistory(
@@ -174,37 +154,27 @@ class RAGPipeline:
         query: str,
         conversation_id: Optional[str] = None,
         top_k: int = 5,
+        use_hyde: Optional[bool] = None,
+        use_reranker: Optional[bool] = None,
     ) -> ChatResponse:
-        """
-        Run the full pipeline and return a complete response.
-
-        Args:
-            query: User's question.
-            conversation_id: ID for conversation continuity.
-            top_k: Number of source chunks to use.
-
-        Returns:
-            ChatResponse with answer, sources, and conversation ID.
-        """
+        """Run the full 6-layer pipeline and return a complete ChatResponse."""
         if not self._initialized:
             await self.initialize()
 
         conversation_id = conversation_id or str(uuid.uuid4())
-
-        # Retrieve relevant chunks
-        chunks = await self._retrieve_chunks(query, top_k=top_k)
-
-        # Load conversation history
+        chunks, stats = await self._retrieve_chunks(
+            query,
+            top_k=top_k,
+            use_hyde=use_hyde,
+            use_reranker=use_reranker,
+        )
         history = await self._get_conversation_history(conversation_id)
-
-        # Generate answer
         answer = await self._generator.generate(query, chunks, history)
 
-        # Build citation sources
-        citation_map = build_citation_map(chunks)
+        cited_indices = extract_citation_indices(answer)
+        citation_map = build_citation_map(chunks, cited_indices=cited_indices)
         sources = list(citation_map.values())
 
-        # Save to history
         await self._save_to_history(conversation_id, "user", query)
         await self._save_to_history(
             conversation_id,
@@ -218,6 +188,9 @@ class RAGPipeline:
             conversation_id=conversation_id,
             sources=sources,
             query=query,
+            retrieval_stats=stats,
+            cited_indices=cited_indices,
+            model_used=self._generator.last_model_used or self._settings.LLM_MODEL,
         )
 
     async def query_stream(
@@ -225,23 +198,14 @@ class RAGPipeline:
         query: str,
         conversation_id: Optional[str] = None,
         top_k: int = 5,
+        use_hyde: Optional[bool] = None,
+        use_reranker: Optional[bool] = None,
     ) -> AsyncGenerator[str, None]:
         """
-        Run the pipeline with streaming generation.
+        Run the 6-layer pipeline with SSE streaming generation.
 
-        Yields SSE-formatted events:
-        - {"event": "sources", "data": [<sources>]}
-        - {"event": "token", "data": "<text>"}
-        - {"event": "done", "data": ""}
-        - {"event": "error", "data": "<message>"}
-
-        Args:
-            query: User's question.
-            conversation_id: ID for conversation continuity.
-            top_k: Number of source chunks to use.
-
-        Yields:
-            JSON-encoded SSE event strings.
+        Emits JSON events: `sources` → `token`* → `done` (with `cited_indices`,
+        `model`, and `retrieval_stats`) | `error`.
         """
         if not self._initialized:
             await self.initialize()
@@ -249,10 +213,13 @@ class RAGPipeline:
         conversation_id = conversation_id or str(uuid.uuid4())
 
         try:
-            # Retrieve relevant chunks
-            chunks = await self._retrieve_chunks(query, top_k=top_k)
+            chunks, stats = await self._retrieve_chunks(
+                query,
+                top_k=top_k,
+                use_hyde=use_hyde,
+                use_reranker=use_reranker,
+            )
 
-            # Build and emit sources first
             citation_map = build_citation_map(chunks)
             sources = [s.model_dump() for s in citation_map.values()]
 
@@ -260,6 +227,7 @@ class RAGPipeline:
                 "event": "sources",
                 "data": sources,
                 "conversation_id": conversation_id,
+                "retrieval_stats": stats,
             })
 
             if not chunks:
@@ -267,13 +235,16 @@ class RAGPipeline:
                     "event": "token",
                     "data": "I couldn't find any relevant documents to answer your question. Please upload some documents first.",
                 })
-                yield json.dumps({"event": "done", "data": ""})
+                yield json.dumps({
+                    "event": "done",
+                    "data": "",
+                    "cited_indices": [],
+                    "retrieval_stats": stats,
+                })
                 return
 
-            # Load conversation history
             history = await self._get_conversation_history(conversation_id)
 
-            # Stream generation
             full_answer = ""
             async for token in self._generator.generate_stream(query, chunks, history):
                 full_answer += token
@@ -286,19 +257,29 @@ class RAGPipeline:
                 })
                 return
 
-            # Save to history after complete
+            # Phase 4: mark which sources were actually cited inline [1], [2], ...
+            cited_indices = extract_citation_indices(full_answer)
+            cited_set = set(cited_indices)
+            annotated_sources = [
+                {**src, "cited": src["index"] in cited_set}
+                for src in sources
+            ]
+
             await self._save_to_history(conversation_id, "user", query)
             await self._save_to_history(
                 conversation_id,
                 "assistant",
                 full_answer,
-                sources_json=json.dumps(sources),
+                sources_json=json.dumps(annotated_sources),
             )
 
             yield json.dumps({
                 "event": "done",
                 "data": "",
                 "model": self._generator.last_model_used or self._settings.LLM_MODEL,
+                "cited_indices": cited_indices,
+                "sources": annotated_sources,
+                "retrieval_stats": stats,
             })
 
         except Exception as e:

@@ -18,11 +18,13 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
+from app.core.bm25_index import get_bm25_index
 from app.core.embeddings import get_embedder
 from app.core.ingestion import parse_document, semantic_chunk
 from app.core.vectorstore import get_vectorstore
 from app.models.database import Chunk, Document, get_db_session
 from app.models.schemas import (
+    ChunkMetadata,
     DocumentDeleteResponse,
     DocumentInfo,
     DocumentListResponse,
@@ -132,6 +134,7 @@ async def upload_document(
         document.chunk_count = len(chunks)
 
         # Store chunk metadata in DB
+        bm25_records = []
         for chunk in chunks:
             db_chunk = Chunk(
                 id=chunk.id,
@@ -144,6 +147,24 @@ async def upload_document(
                 token_count=chunk.token_count,
             )
             db.add(db_chunk)
+            bm25_records.append(
+                ChunkMetadata(
+                    chunk_id=chunk.id,
+                    document_id=doc_id,
+                    document_name=file.filename,
+                    page_number=chunk.page_number,
+                    chunk_index=chunk.chunk_index,
+                    text=chunk.text,
+                    score=0.0,
+                )
+            )
+
+        # ── Sync BM25 Sparse Index (Phase 3) ─────────────────────────
+        if bm25_records:
+            try:
+                await get_bm25_index().add_chunks(bm25_records)
+            except Exception as bm25_err:
+                logger.warning("BM25 indexing failed for '%s': %s", file.filename, bm25_err)
 
         # ── Generate Embeddings & Store in ChromaDB ──────────────────
         if chunks and settings.has_api_key:
@@ -307,6 +328,13 @@ async def delete_document(
         logger.info(f"Removed {deleted_count} embeddings from ChromaDB")
     except Exception as e:
         logger.warning(f"Could not clean ChromaDB for doc {doc_id}: {e}")
+
+    # Remove chunks from BM25 sparse index
+    try:
+        bm25_removed = await get_bm25_index().remove_document(doc_id)
+        logger.info(f"Removed {bm25_removed} chunks from BM25 index")
+    except Exception as e:
+        logger.warning(f"Could not clean BM25 index for doc {doc_id}: {e}")
 
     # Delete the uploaded file
     file_path = Path(document.file_path)

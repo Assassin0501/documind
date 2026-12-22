@@ -76,6 +76,8 @@ class ChatRequest(BaseModel):
     query: str = Field(..., min_length=1, max_length=2000, description="User question")
     conversation_id: Optional[str] = Field(None, description="ID to continue a conversation")
     top_k: int = Field(5, ge=1, le=20, description="Number of source chunks to use")
+    use_hyde: Optional[bool] = Field(None, description="Override HyDE query transformation")
+    use_reranker: Optional[bool] = Field(None, description="Override local CPU cross-encoder reranking")
 
 
 class CitationSource(BaseModel):
@@ -85,6 +87,7 @@ class CitationSource(BaseModel):
     page_number: Optional[int] = None
     chunk_text: str
     relevance_score: float = 0.0
+    cited: bool = True                  # Whether [index] was referenced in the generated answer
 
 
 class ChatResponse(BaseModel):
@@ -93,6 +96,23 @@ class ChatResponse(BaseModel):
     conversation_id: str
     sources: list[CitationSource] = []
     query: str
+    retrieval_stats: Optional[dict] = None
+    cited_indices: list[int] = []
+    model_used: Optional[str] = None
+
+
+class ConversationSummary(BaseModel):
+    """Compact summary of a persisted chat conversation."""
+    conversation_id: str
+    title: str
+    message_count: int
+    updated_at: str
+
+
+class ConversationListResponse(BaseModel):
+    """List of saved conversations."""
+    conversations: list[ConversationSummary] = []
+    total: int = 0
 
 
 class ChatStreamEvent(BaseModel):
@@ -129,6 +149,18 @@ class EvalSummary(BaseModel):
     avg_context_recall: Optional[float] = None
     avg_answer_relevance: Optional[float] = None
     results: list[EvalResult] = []
+    run_id: Optional[str] = None
+    timestamp: Optional[str] = None
+    pipeline_mode: Optional[str] = None
+    engine: Optional[str] = None
+
+
+class EvalRunRequest(BaseModel):
+    """Optional parameters for triggering an evaluation run."""
+    queries: Optional[list[EvalQuery]] = None
+    use_hyde: Optional[bool] = None
+    use_reranker: Optional[bool] = None
+    top_k: int = Field(5, ge=1, le=20)
 
 
 # ---------------------------------------------------------------------------
@@ -137,10 +169,13 @@ class EvalSummary(BaseModel):
 class HealthResponse(BaseModel):
     """Health check response."""
     status: str = "healthy"
-    version: str = "0.1.0"
+    version: str = "0.5.0"
     gemini_api: str = "unchecked"       # "connected", "error", "missing_key"
     database: str = "unchecked"         # "connected", "error"
     documents_count: int = 0
     chunks_count: int = 0
+    bm25_chunks_count: int = 0
     llm_model: str = ""
     embedding_model: str = ""
+    hyde_enabled: bool = True
+    reranker_enabled: bool = True
